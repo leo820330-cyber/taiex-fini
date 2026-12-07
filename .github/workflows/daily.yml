@@ -1,0 +1,32 @@
+name: 每日更新外資選擇權圖
+
+on:
+  schedule:
+    - cron: "40 7 * * 1-5"   # 台灣時間週一到週五 15:40
+  workflow_dispatch:          # 可在 Actions 頁面手動按 Run workflow
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安裝中文字型與套件
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y fonts-noto-cjk
+          pip install -r requirements.txt
+      - name: 抓資料並畫圖
+        run: python taiex_fini_chart.py
+      - name: 存回 repo
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add data output
+          git diff --cached --quiet || git commit -m "更新 $(TZ=Asia/Taipei date +%F)"
+          git push
