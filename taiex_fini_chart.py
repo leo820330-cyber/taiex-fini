@@ -36,6 +36,9 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 OUT_DIR = os.path.join(BASE_DIR, "output")
 TAIEX_CSV = os.path.join(DATA_DIR, "taiex.csv")
 FINI_CSV = os.path.join(DATA_DIR, "fini_txo.csv")
+FUT_CSV = os.path.join(DATA_DIR, "fini_fut.csv")
+# 外資期貨未平倉：欄位名, 期交所代號, 顯示名稱
+FUTURES = [("txf", "TXF", "台指期"), ("mxf", "MXF", "小台"), ("tmf", "TMF", "微台")]
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                          "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
@@ -112,6 +115,31 @@ def fetch_fini_range(start, end):
     return list(out.values())
 
 
+def fetch_fut_range(start, end):
+    """外資 台指期／小台／微台 多空未平倉口數淨額"""
+    url = "https://www.taifex.com.tw/cht/3/futContractsDateDown"
+    out = {}
+    for col, cid, _ in FUTURES:
+        form = {"queryStartDate": start.strftime("%Y/%m/%d"),
+                "queryEndDate": end.strftime("%Y/%m/%d"),
+                "commodityId": cid}
+        r = requests.post(url, data=form, headers=HEADERS, timeout=30)
+        r.raise_for_status()
+        text = r.content.decode("cp950", errors="replace")
+        if "日期" not in text.splitlines()[0]:
+            continue
+        df = pd.read_csv(io.StringIO(text), index_col=False)
+        df.columns = [c.strip() for c in df.columns]
+        c_date, c_who = _col(df, "日期"), _col(df, "身份別")
+        c_oi = _col(df, "未平倉口數", "淨額")
+        df = df[df[c_who].astype(str).str.contains("外資")]
+        for _, r_ in df.iterrows():
+            dt = pd.to_datetime(str(r_[c_date]).strip()).date().isoformat()
+            out.setdefault(dt, {"date": dt})[col] = to_num(r_[c_oi])
+        time.sleep(1)
+    return list(out.values())
+
+
 # ───────────── 增量更新 ─────────────
 def load(path):
     return pd.read_csv(path, dtype={"date": str}) if os.path.exists(path) else pd.DataFrame()
@@ -158,6 +186,13 @@ def build_frame(days):
     df["call"] = df[f"call_{k}"]
     df["put"] = df[f"put_{k}"]
     df["net"] = df["call"] - df["put"]
+    fu = load(FUT_CSV)
+    if fu.empty:
+        fu = pd.DataFrame({"date": df["date"]})
+    df = df.merge(fu, on="date", how="left")
+    for col, _, _ in FUTURES:
+        if col not in df.columns:
+            df[col] = float("nan")
     df["dt"] = pd.to_datetime(df["date"])
     return df
 
@@ -176,11 +211,12 @@ def draw_png(df, path):
     x = list(range(len(df)))
     fmt = FuncFormatter(lambda v, _: f"{v:,.0f}")
 
-    fig = plt.figure(figsize=(14, 8.6), facecolor="white")
-    gs = fig.add_gridspec(2, 1, height_ratios=[2.4, 1], hspace=0.12)
+    fig = plt.figure(figsize=(14, 13), facecolor="white")
+    gs = fig.add_gridspec(5, 1, height_ratios=[2.4, 1, 0.75, 0.75, 0.75], hspace=0.14)
     ax = fig.add_subplot(gs[0])          # 左軸：淨部位柱狀
     axk = ax.twinx()                     # 右軸：加權指數 K 線
     ax2 = fig.add_subplot(gs[1], sharex=ax)
+    fut_axes = [fig.add_subplot(gs[2 + i], sharex=ax) for i in range(len(FUTURES))]
 
     fig.suptitle("外資選擇權淨部位  vs  加權指數", fontsize=20, fontweight="bold",
                  color="white", backgroundcolor="#123a8c", y=0.975)
@@ -224,14 +260,30 @@ def draw_png(df, path):
     ax2.grid(axis="y", color="#ddd", lw=0.6)
     ax2.legend(loc="upper center", ncol=2, frameon=False, fontsize=12)
 
+    # 外資期貨未平倉淨口數：台指期／小台／微台（多=金、空=黑）
+    for fax, (col, _, name) in zip(fut_axes, FUTURES):
+        vals = df[col]
+        fax.bar(x, vals.fillna(0), width=0.7,
+                color=["#c8a45a" if v >= 0 else "#111111" for v in vals.fillna(0)])
+        fax.axhline(0, color="#555", lw=0.8)
+        fax.yaxis.set_major_formatter(fmt)
+        fax.yaxis.set_major_locator(MaxNLocator(4))
+        fax.grid(axis="y", color="#ddd", lw=0.6)
+        lv = vals.dropna()
+        txt = f"外資{name}未平倉淨口數" + (f"   {lv.iloc[-1]:+,.0f} 口" if len(lv) else "")
+        fax.text(0.005, 0.95, txt, transform=fax.transAxes, va="top", fontsize=10.5,
+                 bbox=dict(fc="white", ec="none", alpha=0.85))
+
     step = max(len(df) // 12, 1)
     ticks = x[::step]
-    ax2.set_xticks(ticks)
-    ax2.set_xticklabels([f"{d.month}/{d.day}" for d in df["dt"].iloc[ticks]])
-    plt.setp(ax.get_xticklabels(), visible=False)
+    last_ax = fut_axes[-1]
+    last_ax.set_xticks(ticks)
+    last_ax.set_xticklabels([f"{d.month}/{d.day}" for d in df["dt"].iloc[ticks]])
+    for a_ in [ax, ax2] + fut_axes[:-1]:
+        plt.setp(a_.get_xticklabels(), visible=False)
     ax.set_xlim(-1, len(df))
 
-    fig.text(0.99, 0.005, "資料：證交所、期交所三大法人（外資 TXO 未平倉淨額）",
+    fig.text(0.99, 0.005, "資料：證交所、期交所三大法人（外資 TXO 未平倉淨額；外資期貨多空未平倉口數淨額）",
              ha="right", fontsize=8, color="#777")
     fig.savefig(path, dpi=130, bbox_inches="tight")
     plt.close(fig)
@@ -244,8 +296,14 @@ def draw_html(df, path):
     except ImportError:
         return False
     unit = "百萬元" if UNIT == "amount" else "口"
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.7, 0.3],
-                        vertical_spacing=0.04, specs=[[{"secondary_y": True}], [{}]])
+    fig = make_subplots(rows=5, cols=1, shared_xaxes=True,
+                        row_heights=[0.42, 0.18, 0.13, 0.13, 0.13], vertical_spacing=0.025,
+                        specs=[[{"secondary_y": True}], [{}], [{}], [{}], [{}]])
+    for i, (col, _, name) in enumerate(FUTURES):
+        fig.add_bar(x=df["date"], y=df[col], name=f"外資{name}未平倉(口)",
+                    marker_color=["#c8a45a" if v >= 0 else "#111" for v in df[col].fillna(0)],
+                    row=3 + i, col=1)
+        fig.update_yaxes(title_text=name, row=3 + i, col=1)
     fig.add_bar(x=df["date"], y=df["net"], name=f"外資淨部位({unit})",
                 marker_color=["#c8a45a" if v >= 0 else "#111" for v in df["net"]],
                 row=1, col=1, secondary_y=False)
@@ -264,7 +322,7 @@ def draw_html(df, path):
                      row=1, col=1, secondary_y=True)
     fig.update_xaxes(type="category", nticks=14, rangeslider_visible=False)
     fig.update_layout(title="外資選擇權淨部位 vs 加權指數", template="plotly_white",
-                      height=820, hovermode="x unified", bargap=0.2,
+                      height=1250, hovermode="x unified", bargap=0.2,
                       legend=dict(orientation="h", y=1.04))
     fig.write_html(path, include_plotlyjs="cdn")
     return True
@@ -281,6 +339,8 @@ def main():
         update(TAIEX_CSV, lambda s, e: fetch_taiex_month(s), "TAIEX")
         print("更新外資 TXO 未平倉…")
         update(FINI_CSV, fetch_fini_range, "外資TXO")
+        print("更新外資期貨未平倉（台指／小台／微台）…")
+        update(FUT_CSV, fetch_fut_range, "外資期貨")
 
     df = build_frame(a.days)
     os.makedirs(OUT_DIR, exist_ok=True)
