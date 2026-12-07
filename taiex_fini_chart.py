@@ -104,7 +104,8 @@ def fetch_fini_range(start, end):
     out = {}
     for _, r_ in df.iterrows():
         dt = pd.to_datetime(str(r_[c_date]).strip()).date().isoformat()
-        side = "call" if "買權" in str(r_[c_cp]) else "put"
+        cp = str(r_[c_cp]).strip().upper()
+        side = "call" if ("買權" in cp or "CALL" in cp) else "put"
         rec = out.setdefault(dt, {"date": dt})
         rec[f"{side}_lots"] = to_num(r_[c_lots])
         rec[f"{side}_amt"] = to_num(r_[c_amt]) / 1000.0   # 千元 → 百萬元
@@ -149,6 +150,9 @@ def build_frame(days):
     fi = load(FINI_CSV)
     if tx.empty or fi.empty:
         sys.exit("沒有資料可畫，請先執行一次抓取。")
+    miss = [c for c in ("call_amt", "put_amt", "call_lots", "put_lots") if c not in fi.columns]
+    if miss:
+        sys.exit(f"外資資料缺少欄位 {miss}；目前欄位：{list(fi.columns)}")
     df = tx.merge(fi, on="date", how="inner").sort_values("date").tail(days).reset_index(drop=True)
     k = "amt" if UNIT == "amount" else "lots"
     df["call"] = df[f"call_{k}"]
