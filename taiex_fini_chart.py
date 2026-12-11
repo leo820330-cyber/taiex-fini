@@ -29,7 +29,7 @@ import requests
 
 # ───────────── 設定 ─────────────
 START_DATE = date(2026, 1, 1)       # 第一次執行要補抓的起始日
-UNIT = "amount"                      # "amount" = 契約金額(百萬元)；"lots" = 口數
+UNIT = "lots"                        # "amount" = 契約金額(百萬元)；"lots" = 口數
 DEFAULT_DAYS = 230                   # 圖上顯示的交易日數
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -226,7 +226,7 @@ def draw_png(df, path):
     ax.bar(x, df["net"], width=0.7, color=colors, zorder=2)
     ax.axhline(0, color="#555", lw=0.8, zorder=1)
     lim = max(abs(df["net"]).max(), 1)
-    ax.set_ylim(-lim * 4, lim * 4)       # 讓柱狀壓在下半部、K 線在上半部
+    ax.set_ylim(-lim * 2, lim * 2)       # 讓柱狀壓在下半部、K 線在上半部
     ax.yaxis.set_major_formatter(fmt)
     ax.set_ylabel(f"外資淨部位（{unit}）")
     ax.grid(axis="y", color="#ddd", lw=0.6)
@@ -239,7 +239,7 @@ def draw_png(df, path):
         axk.bar(i, h, bottom=min(r["open"], r["close"]), width=0.6, color=c, zorder=4)
     lo, hi = df["low"].min(), df["high"].max()
     span = hi - lo
-    axk.set_ylim(lo - span * 1.3, hi + span * 0.08)
+    axk.set_ylim(lo - span * 1.0, hi + span * 0.06)
     axk.yaxis.set_major_formatter(fmt)
     axk.yaxis.set_major_locator(MaxNLocator(14))
     axk.set_ylabel("加權指數")
@@ -316,9 +316,9 @@ def draw_html(df, path):
     fig.add_scatter(x=df["date"], y=df["put"], name="PUT", line_color="#1a9a3a", row=2, col=1)
     lim = max(abs(df["net"]).max(), 1)
     lo, hi = df["low"].min(), df["high"].max()
-    fig.update_yaxes(range=[-lim * 4, lim * 4], title_text=f"外資淨部位({unit})",
+    fig.update_yaxes(range=[-lim * 2, lim * 2], title_text=f"外資淨部位({unit})",
                      row=1, col=1, secondary_y=False)
-    fig.update_yaxes(range=[lo - (hi - lo) * 1.3, hi + (hi - lo) * 0.08], title_text="加權指數",
+    fig.update_yaxes(range=[lo - (hi - lo) * 1.0, hi + (hi - lo) * 0.06], title_text="加權指數",
                      row=1, col=1, secondary_y=True)
     fig.update_xaxes(type="category", nticks=14, rangeslider_visible=False)
     fig.update_layout(title="外資選擇權淨部位 vs 加權指數", template="plotly_white",
